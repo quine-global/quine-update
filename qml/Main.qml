@@ -1,6 +1,6 @@
 // quine-update's window (bin/quine-update is its backend,
 // `backend` here): what update-check last found, the one thing to do about
-// it, and uupd's log while it runs.
+// it, and uupd's progress and log while it runs.
 
 import QtQuick
 import QtQuick.Layouts
@@ -63,15 +63,16 @@ Kirigami.ApplicationWindow {
                     Layout.alignment: Qt.AlignHCenter
                     implicitWidth: Kirigami.Units.iconSizes.enormous
                     implicitHeight: implicitWidth
-                    visible: backend.updating || backend.checking
+                    visible: backend.checking && !backend.updating
                     running: visible
                 }
                 Kirigami.Icon {
                     Layout.alignment: Qt.AlignHCenter
                     implicitWidth: Kirigami.Units.iconSizes.enormous
                     implicitHeight: implicitWidth
-                    visible: !backend.updating && !backend.checking
-                    source: backend.state === "staged" ? "system-reboot-update"
+                    visible: !backend.checking || backend.updating
+                    source: backend.updating ? "system-software-update"
+                          : backend.state === "staged" ? "system-reboot-update"
                           : backend.state === "current" ? "update-none"
                           : "system-software-update"
                 }
@@ -93,16 +94,97 @@ Kirigami.ApplicationWindow {
                     wrapMode: Text.Wrap
                     opacity: 0.7
                     visible: text !== ""
-                    text: backend.updating
-                        ? (backend.step || "You can close this window: the update keeps going.")
+                    text: backend.updating ? "You can close this window: the update keeps going."
                         : backend.checking ? ""
-                        : backend.state === "staged" ? "Version " + backend.newVersion + " is downloaded."
-                        : backend.state === "available"
-                            ? "Version " + backend.newVersion + (backend.newBuilt ? ", built " + backend.newBuilt : "") + "."
+                        : backend.state === "staged" ? "It's downloaded."
+                        : backend.state === "available" && backend.newBuilt ? "Built " + backend.newBuilt + "."
                         : backend.state === "current" && backend.rejected
                             ? "A version this computer rolled back from isn't offered again."
                         : ""
                 }
+                // From and to, while there's somewhere to go.
+                RowLayout {
+                    Layout.alignment: Qt.AlignHCenter
+                    spacing: Kirigami.Units.largeSpacing
+                    visible: backend.newVersion !== "" && !backend.checking
+                             && (backend.updating || backend.state === "available" || backend.state === "staged")
+                    ColumnLayout {
+                        spacing: 0
+                        QQC2.Label {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: "Now"
+                            opacity: 0.7
+                            font: Kirigami.Theme.smallFont
+                        }
+                        QQC2.Label {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: backend.currentVersion || "…"
+                            font.bold: true
+                        }
+                    }
+                    Kirigami.Icon {
+                        source: "arrow-right"
+                        implicitWidth: Kirigami.Units.iconSizes.small
+                        implicitHeight: implicitWidth
+                    }
+                    ColumnLayout {
+                        spacing: 0
+                        QQC2.Label {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: backend.state === "staged" && !backend.updating ? "After restart" : "New"
+                            opacity: 0.7
+                            font: Kirigami.Theme.smallFont
+                        }
+                        QQC2.Label {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: backend.newVersion
+                            font.bold: true
+                        }
+                    }
+                }
+
+                // How far uupd is through the whole run (system, then apps):
+                // a moving bar until its log says how far.
+                ColumnLayout {
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Kirigami.Units.gridUnit * 22
+                    Layout.topMargin: Kirigami.Units.smallSpacing
+                    spacing: Kirigami.Units.smallSpacing
+                    visible: backend.updating
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        QQC2.ProgressBar {
+                            Layout.fillWidth: true
+                            from: 0
+                            to: 1
+                            indeterminate: backend.progress < 0
+                            value: Math.max(backend.progress, 0)
+                        }
+                        QQC2.Label {
+                            visible: backend.progress >= 0
+                            text: Math.floor(backend.progress * 100) + "%"
+                            font.features: { "tnum": 1 }
+                            Layout.minimumWidth: Kirigami.Units.gridUnit * 2
+                            horizontalAlignment: Text.AlignRight
+                        }
+                    }
+                    QQC2.Label {
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                        text: backend.step || "Starting…"
+                    }
+                    QQC2.Label {
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                        opacity: 0.7
+                        font: Kirigami.Theme.smallFont
+                        visible: text !== ""
+                        text: backend.stepDetail
+                    }
+                }
+
                 QQC2.Button {
                     Layout.alignment: Qt.AlignHCenter
                     visible: !backend.updating && !backend.checking
@@ -139,7 +221,8 @@ Kirigami.ApplicationWindow {
 
                 FormCard.FormTextDelegate {
                     text: "This computer runs"
-                    description: backend.currentVersion || "…"
+                    description: (backend.currentVersion || "…")
+                                 + (backend.currentBuilt ? ", built " + backend.currentBuilt : "")
                 }
                 FormCard.FormDelegateSeparator {}
                 FormCard.FormTextDelegate {

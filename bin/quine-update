@@ -13,7 +13,8 @@ It drives what's already there rather than doing updates itself:
   same file Kickoff's update bar reads), watched for changes;
 - Update Now starts uupd.service (system image and apps), with
   quine-linux's checks (update-skip-rejected) and failure handling
-  (update-failed), and shows its log as it runs. Closing the window doesn't
+  (update-failed), and shows its progress (from uupd's --json log) and log
+  as it runs, with the version it's updating from and to. Closing the window doesn't
   stop the update; opening it again picks the running update back up;
 - Restart asks Plasma to restart (so apps can save), else systemctl reboot;
 - Roll Back is update-confirm's update-rollback, through pkexec.
@@ -82,6 +83,53 @@ def log_line(raw):
     return f"{when}  {msg}" + (f"  ({rest})" if rest else ""), msg or None
 
 
+def parse(raw):
+    try:
+        j = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    return j if isinstance(j, dict) else None
+
+
+def size(n):
+    """Bytes as the download line shows them: '312.4 MB'."""
+    for unit in ("B", "kB", "MB"):
+        if n < 1000:
+            return f"{n:.0f} {unit}" if unit != "MB" else f"{n:.1f} MB"
+        n /= 1000
+    return f"{n:.2f} GB"
+
+
+def module_fraction(j):
+    """How far through the whole run an "Updating" line is, 0..1, or None.
+
+    uupd runs its modules (system, brew, flatpak system, flatpak user, ...)
+    one after another: `progress` is how many are done, of `total`. Only
+    the system module reports how far through itself it is
+    (`step_progress`, a percentage); uupd carries that number over into the
+    modules after it, so it counts only for the system module. (uupd's own
+    `overall` includes the carried-over number and jumps ahead.)"""
+    total = j.get("total")
+    if not isinstance(total, (int, float)) or total <= 0:
+        return None
+    done = j.get("progress") or 0
+    module = str(j.get("module") or j.get("title") or "").lower()
+    step = j.get("step_progress") or 0
+    within = min(max(step, 0), 100) / 100 if module == "system" else 0
+    return min(max((done + within) / total, 0.0), 1.0)
+
+
+def task_detail(p):
+    """bootc's progress, inside uupd's "Command output" lines: bytes
+    downloaded, or which step of importing and deploying."""
+    if p.get("type") == "ProgressBytes" and p.get("bytesTotal"):
+        return f"{size(p.get('bytes') or 0)} of {size(p['bytesTotal'])}"
+    if p.get("type") == "ProgressSteps" and p.get("stepsTotal"):
+        what = str(p.get("description") or "").replace(" Image", "")
+        return f"{what}, step {min((p.get('steps') or 0) + 1, p['stepsTotal'])} of {p['stepsTotal']}"
+    return ""
+
+
 def props(text):
     return dict(l.split("=", 1) for l in text.splitlines() if "=" in l)
 
@@ -100,6 +148,8 @@ class Backend(QObject):
         self._updating = False
         self._checking = False
         self._step = ""
+        self._detail = ""
+        self._progress = -1.0    # 0..1; below 0 while nothing says how far
         self._log = ""
         self._since = None
         self._got_log = False
@@ -170,6 +220,14 @@ class Backend(QObject):
         return short_date((self._status.get("new") or {}).get("timestamp"))
 
     @pyqtProperty(str, notify=changed)
+    def currentBuilt(self):
+        booted = next((d for d in self._deployments if d.get("booted")), {})
+        ts = booted.get("timestamp")
+        if isinstance(ts, (int, float)):
+            return datetime.fromtimestamp(ts).strftime("%b %-d, %H:%M")
+        return short_date((self._status.get("current") or {}).get("timestamp"))
+
+    @pyqtProperty(str, notify=changed)
     def checked(self):
         return short_date(self._status.get("checked"))
 
@@ -203,6 +261,14 @@ class Backend(QObject):
     @pyqtProperty(str, notify=changed)
     def step(self):
         return self._step
+
+    @pyqtProperty(str, notify=changed)
+    def stepDetail(self):
+        return self._detail
+
+    @pyqtProperty(float, notify=changed)
+    def progress(self):
+        return self._progress
 
     @pyqtProperty(str, notify=logChanged)
     def log(self):
@@ -287,6 +353,8 @@ class Backend(QObject):
         self._updating = True
         self._since = since
         self._step = ""
+        self._detail = ""
+        self._progress = -1.0
         self._log = ""
         self._got_log = False
         self.changed.emit()
@@ -306,12 +374,32 @@ class Backend(QObject):
         while f.canReadLine():
             raw = bytes(f.readLine()).decode(errors="replace").rstrip("\n")
             self._got_log = True
-            text, msg = log_line(raw)
+            j = parse(raw)
+            if j and j.get("msg") == "Command output":
+                p = parse(j.get("output"))
+                if p and p.get("type") in ("ProgressBytes", "ProgressSteps"):
+                    # Several a second: the bar shows them, the log doesn't.
+                    self._detail = task_detail(p)
+                    self.changed.emit()
+                    continue
+            if j and j.get("msg") == "Updating":
+                self._track(j)
+            text, _msg = log_line(raw)
             self._log += text + "\n"
-            if msg:
-                self._step = msg
-                self.changed.emit()
         self.logChanged.emit()
+
+    def _track(self, j):
+        """An "Updating" line: which module, and how far through the run."""
+        frac = module_fraction(j)
+        if frac is not None:
+            # Never backwards (a replayed log, or uupd's own retry).
+            self._progress = max(self._progress, frac)
+        step = " · ".join(str(x) for x in (j.get("title"), j.get("description")) if x)
+        if step and step != self._step:
+            if (j.get("title") or "") != self._step.split(" · ")[0]:
+                self._detail = ""
+            self._step = step
+        self.changed.emit()
 
     def _poll_update(self):
         def got(_ok, out, _err):
@@ -333,6 +421,9 @@ class Backend(QObject):
             self._follower = None
         self._updating = False
         self._step = ""
+        self._detail = ""
+        if result == "success":
+            self._progress = 1.0
 
         def got(_ok, out, _err):
             if "exec-condition" in out:

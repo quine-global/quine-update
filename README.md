@@ -46,8 +46,14 @@ so it looks like the rest of KDE and adds only the bindings. It shows this compu
 found, and the one thing to do about it:
 
 - **Update Now**: starts `uupd.service` (system and apps), with the checks
-  below, and shows its log as it goes, then whether it finished, failed or
-  was skipped. Closing the window doesn't stop the update; opening it again
+  below, and shows it as it goes: a progress bar for the whole run, the
+  step it's on (with bootc's bytes downloaded), the version it's updating
+  from and to, and its log; then whether it finished, failed or was
+  skipped. The bar comes from uupd's `--json` log: `progress`/`total` is
+  modules done, and the system module's `step_progress` counts within its
+  share (uupd carries that number into later modules, so its own `overall`
+  jumps ahead; we don't use it). Without access to the system log, the bar
+  just moves. Closing the window doesn't stop the update; opening it again
   picks it back up. The bar runs `quine-update --update-now` (also the
   desktop entry's action), which opens the window and starts it.
 - **Restart**, when a version is downloaded: Plasma's restart, so apps can
