@@ -19,6 +19,8 @@ Requires:       bootc
 Requires:       rpm-ostree
 Requires:       uupd
 Requires:       jq
+# update-status asks the registry with it when packages are layered.
+Requires:       skopeo
 Requires:       kdialog
 Requires:       polkit
 

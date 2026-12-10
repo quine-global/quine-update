@@ -13,6 +13,18 @@ so it lives in our
 [plasma-desktop fork](https://forge.in.quineglobal.com/quine-global/plasma-desktop)
 (`applets/kickoff/`, branch `quine-v<Plasma version>`).
 
+## Layered packages
+
+A system with packages layered on top of the image (layer-wizard,
+`rpm-ostree install`) still updates: bootc refuses it ("Deployment contains
+local rpm-ostree modifications"), so uupd updates it with `rpm-ostree
+upgrade` instead, which keeps the packages on the new image. bootc also
+leaves such a deployment's image out of `bootc status` and won't `upgrade
+--check` it, so every script here asks `libexec/update-status` instead: it
+gives bootc's status as is, or, with layered packages, the same shape built
+from `rpm-ostree status`, with the registry's newest image from `skopeo
+inspect`. A rollback there is `rpm-ostree rollback`.
+
 ## Layout
 
 | Here | Installed as |
@@ -93,7 +105,8 @@ the two ways that can go wrong.
 - **Ask me later** asks again at the next login.
 - **Roll back** asks for confirmation, then runs `update-rollback` through
   `pkexec`, which asks for an admin password. That runs
-  `bootc rollback --apply` and restarts into the previous version. If the
+  `bootc rollback --apply` (`rpm-ostree rollback` with layered packages)
+  and restarts into the previous version. If the
   system image itself changed, it also records the image in
   `/var/lib/quine-linux/rejected-images`.
 - A new install or new user isn't asked: their first login just records

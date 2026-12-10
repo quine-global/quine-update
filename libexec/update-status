@@ -1,0 +1,77 @@
+#!/usr/bin/bash
+# update-status [--check]: the system's update status as `bootc status --json`
+# gives it (.status.booted.image, .booted.cachedUpdate, .staged.image,
+# .rollback.image), also on a system with layered packages, where bootc
+# refuses to check and leaves the image out (it calls such a deployment
+# "incompatible"). uupd updates those with `rpm-ostree upgrade`, which keeps
+# the packages; this reports them from rpm-ostree, and asks the registry for
+# the newest image with skopeo.
+#
+# --check asks the registry for its newest image (the cachedUpdate). Prints
+# the status either way; if the registry couldn't be asked, prints why on
+# stderr and exits 2. Run as root: bootc needs it.
+set -uo pipefail
+
+check=false
+[ "${1:-}" != --check ] || check=true
+
+status=$(bootc status --json) || exit 1
+
+if ! jq -e '.status.booted.incompatible' <<<"$status" >/dev/null; then
+  error=""
+  if $check; then
+    # Fetches the image's manifest and config only, not its layers, and
+    # records what it found as the booted entry's cachedUpdate.
+    if ! out=$(bootc upgrade --check 2>&1); then
+      error=$(tail -n 1 <<<"$out")
+    fi
+    status=$(bootc status --json) || exit 1
+  fi
+  printf '%s\n' "$status"
+  [ -z "$error" ] || { printf '%s\n' "$error" >&2; exit 2; }
+  exit 0
+fi
+
+# Layered packages: rpm-ostree lists deployments staged first, then booted,
+# then the one a rollback goes to.
+ostree=$(rpm-ostree status --json) || exit 1
+cached=null
+error=""
+if $check; then
+  ref=$(jq -r '.deployments[] | select(.booted) | ."container-image-reference" // empty' <<<"$ostree")
+  case $ref in
+    *docker://*) ref=${ref#*docker://} ;;
+    ostree-unverified-registry:*) ref=${ref#ostree-unverified-registry:} ;;
+    ostree-remote-registry:*) ref=${ref#ostree-remote-registry:*:} ;;
+    *) ref="" ;;
+  esac
+  errfile=$(mktemp)
+  if [ -z "$ref" ]; then
+    error="This system doesn't follow a container image, so there's nothing to check."
+  elif ! info=$(skopeo inspect --no-tags "docker://$ref" 2>"$errfile"); then
+    error=$(tail -n 1 "$errfile")
+  else
+    cached=$(jq -c '{imageDigest: .Digest,
+                     version: (.Labels["org.opencontainers.image.version"] // null),
+                     timestamp: .Created}' <<<"$info")
+  fi
+  rm -f "$errfile"
+fi
+
+jq --argjson cached "$cached" '
+  def image: {
+    imageDigest: (."container-image-reference-digest"
+                  // ."base-commit-meta"["ostree.manifest-digest"] // null),
+    version: (.version // null),
+    timestamp: (if .timestamp then (.timestamp | todate) else null end)
+  };
+  def entry: if . == null then null else {image: image, incompatible: true} end;
+  .deployments as $d
+  | ($d | map(.booted == true) | index(true)) as $b
+  | {status: {
+      booted: ($d[$b] | entry | .cachedUpdate = $cached),
+      staged: ([$d[] | select(.staged == true)][0] | entry),
+      rollback: ($d[$b + 1] | entry)
+    }}' <<<"$ostree" || exit 1
+[ -z "$error" ] || { printf '%s\n' "$error" >&2; exit 2; }
+exit 0

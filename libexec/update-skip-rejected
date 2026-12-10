@@ -8,8 +8,8 @@ set -uo pipefail
 list=/var/lib/quine-linux/rejected-images
 [ -s "$list" ] || exit 0
 # Can't tell what's newest: let uupd run as usual.
-bootc upgrade --check >/dev/null 2>&1 || exit 0
-newest=$(bootc status --json | jq -r '.status.booted.cachedUpdate.imageDigest // empty')
+status=$(/usr/libexec/quine-linux/update-status --check 2>/dev/null) || exit 0
+newest=$(jq -r '.status.booted.cachedUpdate.imageDigest // empty' <<<"$status")
 if [ -n "$newest" ] && grep -q "^$newest " "$list"; then
   echo "Skipping tonight's update: the newest image ($newest) is one you rolled back from. Updates resume when a newer image is published."
   exit 1
