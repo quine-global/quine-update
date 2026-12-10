@@ -33,3 +33,4 @@ jobs:
           archs: amd64
           registry-username: ${{ vars.REGISTRY_USER || github.actor }}
           registry-password: ${{ secrets.REGISTRY_TOKEN }}
+          signing-key: ${{ secrets.RPM_SIGNING_KEY }}
