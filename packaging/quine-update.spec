@@ -76,6 +76,7 @@ PRESET
 %{_libexecdir}/quine-linux/update-failed
 %{_libexecdir}/quine-linux/update-rollback
 %{_libexecdir}/quine-linux/update-skip-rejected
+%{_libexecdir}/quine-linux/update-status
 %{_unitdir}/quine-update-check.service
 %{_unitdir}/quine-update-check.timer
 %{_unitdir}/quine-update-failed.service
