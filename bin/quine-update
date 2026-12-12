@@ -28,6 +28,7 @@ same update by hand.
 
 import json
 import os
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -55,6 +56,30 @@ from PyQt6.QtCore import (QFileSystemWatcher, QObject, QProcess, QTimer, QUrl,  
 from PyQt6.QtDBus import QDBusConnection, QDBusInterface, QDBusMessage  # noqa: E402
 from PyQt6.QtGui import QGuiApplication, QIcon  # noqa: E402
 from PyQt6.QtQml import QQmlApplicationEngine  # noqa: E402
+
+
+# How bootc, rpm-ostree and skopeo (all containers/image underneath) word it.
+UNSIGNED = re.compile(r"signature was required, but no signature exists", re.IGNORECASE)
+REJECTED = re.compile(r"source image rejected|invalid GPG signature|signature by key|"
+                      r"rejected by policy", re.IGNORECASE)
+UNREACHABLE = re.compile(
+    r"dial tcp|no such host|could not resolve|name resolution|timed? ?out|deadline exceeded|"
+    r"connection (refused|reset)|network is unreachable|no route to host|unexpected EOF|"
+    r"\b50[234]\b.*(bad gateway|unavailable|time-?out)", re.IGNORECASE)
+
+
+def check_problem(error):
+    """What to say about a failed check: what went wrong, as far as the error
+    tells, then the error itself. Only a network error is "couldn't reach"."""
+    if UNSIGNED.search(error):
+        what = "The newest update isn't signed, so it can't be installed. Try again later"
+    elif REJECTED.search(error):
+        what = "The newest update's signature isn't one this system trusts, so it can't be installed"
+    elif UNREACHABLE.search(error):
+        what = "Couldn't reach the update server"
+    else:
+        what = "Couldn't check for updates"
+    return f"{what}: {error}"
 
 
 def short_date(iso):
@@ -247,7 +272,7 @@ class Backend(QObject):
             return (f"The last update failed ({short_date(f.get('at')) or '?'})"
                     + (": the disk was full." if f.get("diskFull") else "."))
         if self._status.get("error"):
-            return f"Couldn't reach the update server: {self._status['error']}"
+            return check_problem(self._status["error"])
         return ""
 
     @pyqtProperty(bool, notify=changed)
