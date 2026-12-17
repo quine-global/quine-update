@@ -47,6 +47,8 @@ for d in uupd.service.d uupd.timer.d; do
     install -D -m 0644 "$f" %{buildroot}%{_unitdir}/$d/"${f##*/}"
   done
 done
+install -D -m 0644 %{srcdir}/polkit/50-quine-update.rules \
+  %{buildroot}%{_datadir}/polkit-1/rules.d/50-quine-update.rules
 install -D -m 0644 %{srcdir}/desktop/com.quineglobal.SystemUpdate.desktop \
   %{buildroot}%{_datadir}/applications/com.quineglobal.SystemUpdate.desktop
 install -D -m 0644 %{srcdir}/desktop/quine-update-confirm.desktop \
@@ -86,5 +88,6 @@ PRESET
 %dir %{_unitdir}/uupd.timer.d
 %{_unitdir}/uupd.timer.d/50-quine-on-request.conf
 %{_presetdir}/80-quine-update.preset
+%{_datadir}/polkit-1/rules.d/50-quine-update.rules
 %{_datadir}/applications/com.quineglobal.SystemUpdate.desktop
 %config(noreplace) %{_sysconfdir}/xdg/autostart/quine-update-confirm.desktop

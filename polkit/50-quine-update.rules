@@ -1,0 +1,25 @@
+// System Update (quine-update) starts these units through systemd, which
+// asks polkit; without this rule each Check for Updates and Update Now asks
+// for an admin password. Only for someone at the computer (a local, active
+// session), and only to start these two units:
+// - quine-update-check.service, the check: anyone. It only looks; the
+//   update bar's own check (quine-update-check.timer) never asked either.
+// - uupd.service, the update: administrators (wheel), as Fedora's own rule
+//   lets them run rpm-ostree upgrade. It installs only the image this
+//   machine already follows. Everyone else is still asked.
+// Roll Back (update-rollback, through pkexec) still asks: it's no update.
+polkit.addRule(function (action, subject) {
+    if (action.id !== "org.freedesktop.systemd1.manage-units" ||
+        action.lookup("verb") !== "start" ||
+        !subject.local || !subject.active) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    var unit = action.lookup("unit");
+    if (unit === "quine-update-check.service") {
+        return polkit.Result.YES;
+    }
+    if (unit === "uupd.service" && subject.isInGroup("wheel")) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

@@ -18,7 +18,9 @@ It drives what's already there rather than doing updates itself:
   stop the update; opening it again picks the running update back up;
 - Restart asks Plasma to restart (so apps can save), else systemctl reboot;
 - Roll Back is update-confirm's update-rollback, through pkexec.
-Root steps ask through polkit. Nothing here runs on a schedule: the system
+Checking, and updating for an administrator at the computer, don't ask
+for a password (polkit/50-quine-update.rules); other root steps ask
+through polkit. Nothing here runs on a schedule: the system
 updates when someone asks (quine-linux's README, "System Update").
 
 One window: a second launch (the menu, or the bar's Update Now) goes to the

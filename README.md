@@ -74,7 +74,14 @@ found, and the one thing to do about it:
 - **Roll Back…**, when there's a previous version: `update-rollback`.
 - **Details** (in the menu): `rpm-ostree status`.
 
-Root steps ask through polkit. Aurora's own System Update (`ujust update`)
+**No password to check or update.** Check for Updates and Update Now
+start their units through systemd, which asks polkit;
+`polkit/50-quine-update.rules` (in `/usr/share/polkit-1/rules.d/`) lets
+them through for someone at the computer (a local, active session): the
+check for anyone, as the update bar's timer never asked either; the
+update for administrators (`wheel`), as Fedora's own rule lets them run
+`rpm-ostree upgrade`. Anyone else, or over SSH, is still asked, and so is
+Roll Back (`pkexec`). Aurora's own System Update (`ujust update`)
 is hidden (quine-linux's `Containerfile`). Over SSH, `quine-update` prints the same steps
 to run by hand.
 
