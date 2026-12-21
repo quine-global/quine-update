@@ -68,8 +68,10 @@ found, and the one thing to do about it:
   just moves. Closing the window doesn't stop the update; opening it again
   picks it back up. The bar runs `quine-update --update-now` (also the
   desktop entry's action), which opens the window and starts it.
-- **Restart**, when a version is downloaded: Plasma's restart, so apps can
-  save.
+- **Restart**, when the newest version is downloaded: Plasma's restart, so
+  apps can save. If a newer one came out since, it's Update Now again, which
+  replaces the downloaded one: an update always goes straight to the newest
+  version.
 - **Check for Updates**: runs `quine-update-check.service`.
 - **Roll Back…**, when there's a previous version: `update-rollback`.
 - **Details** (in the menu): `rpm-ostree status`.

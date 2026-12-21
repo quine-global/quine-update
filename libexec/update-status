@@ -7,10 +7,22 @@
 # the packages; this reports them from rpm-ostree, and asks the registry for
 # the newest image with skopeo.
 #
-# --check asks the registry for its newest image (the cachedUpdate). Prints
-# the status either way; if the registry couldn't be asked, prints why on
-# stderr and exits 2. Run as root: bootc needs it.
+# --check asks the registry for its newest image and gives it as the booted
+# entry's cachedUpdate, also when that's the booted or staged one. Prints the
+# status either way; if the registry couldn't be asked, prints why on stderr
+# and exits 2 (cachedUpdate is then null or out of date). Run as root: bootc
+# needs it.
 set -uo pipefail
+
+# newest_image <registry reference>: the registry's newest image, in the
+# shape of bootc's cachedUpdate. Fetches its manifest and config only.
+newest_image() {
+  local info
+  info=$(skopeo inspect --no-tags "docker://$1") || return 1
+  jq -c '{imageDigest: .Digest,
+          version: (.Labels["org.opencontainers.image.version"] // null),
+          timestamp: .Created}' <<<"$info"
+}
 
 check=false
 [ "${1:-}" != --check ] || check=true
@@ -20,12 +32,26 @@ status=$(bootc status --json) || exit 1
 if ! jq -e '.status.booted.incompatible' <<<"$status" >/dev/null; then
   error=""
   if $check; then
-    # Fetches the image's manifest and config only, not its layers, and
-    # records what it found as the booted entry's cachedUpdate.
+    # Whether the newest image can be installed (its signature, too).
     if ! out=$(bootc upgrade --check 2>&1); then
       error=$(tail -n 1 <<<"$out")
     fi
     status=$(bootc status --json) || exit 1
+    # bootc records what it found on the image it pulled last, not on the
+    # booted one: once an update is staged, or rolled back, the booted
+    # entry's cachedUpdate stays at that update however many come after it.
+    # So ask for the newest one.
+    ref=$(jq -r '.spec.image | select(. != null and (.transport // "registry") == "registry")
+                 | .image' <<<"$status")
+    if [ -z "$error" ] && [ -n "$ref" ]; then
+      errfile=$(mktemp)
+      if cached=$(newest_image "$ref" 2>"$errfile"); then
+        status=$(jq --argjson cached "$cached" '.status.booted.cachedUpdate = $cached' <<<"$status")
+      else
+        error=$(tail -n 1 "$errfile")
+      fi
+      rm -f "$errfile"
+    fi
   fi
   printf '%s\n' "$status"
   [ -z "$error" ] || { printf '%s\n' "$error" >&2; exit 2; }
@@ -48,12 +74,9 @@ if $check; then
   errfile=$(mktemp)
   if [ -z "$ref" ]; then
     error="This system doesn't follow a container image, so there's nothing to check."
-  elif ! info=$(skopeo inspect --no-tags "docker://$ref" 2>"$errfile"); then
+  elif ! cached=$(newest_image "$ref" 2>"$errfile"); then
     error=$(tail -n 1 "$errfile")
-  else
-    cached=$(jq -c '{imageDigest: .Digest,
-                     version: (.Labels["org.opencontainers.image.version"] // null),
-                     timestamp: .Created}' <<<"$info")
+    cached=null
   fi
   rm -f "$errfile"
 fi

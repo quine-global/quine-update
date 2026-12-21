@@ -5,8 +5,10 @@
 # quine-update-check.service: bootc needs root.
 # Works with layered packages too (update-status).
 #
-#   state: "staged"    an update is downloaded; it applies at the next boot
-#          "available" the registry has a newer image than the running one
+#   state: "available" the registry has a newer image than the running one
+#                      and than any downloaded one
+#          "staged"    the newest update is downloaded; it applies at the
+#                      next boot
 #          "current"   neither
 #   new:   the staged or available image's version and build time
 #   error: why the registry check failed, if it did (state then falls back
@@ -44,6 +46,12 @@ jq --arg error "$error" --arg checked "$(date -Is)" \
   | ($s.booted.cachedUpdate // null) as $cachedAny
   | (if $cachedAny != null and ($rejected | any(. == $cachedAny.imageDigest))
      then null else $cachedAny end) as $cached
+  | ($staged != null and $staged.imageDigest != $booted) as $isStaged
+  # Newer than a staged one only if the registry just said so: after a failed
+  # check, cachedUpdate may be older than what is staged.
+  | ($cached != null and $cached.imageDigest != $booted
+     and (($isStaged | not)
+          or ($error == "" and $cached.imageDigest != $staged.imageDigest))) as $isAvailable
   | {
       checked: $checked,
       error: (if $error == "" then null else $error end),
@@ -51,12 +59,12 @@ jq --arg error "$error" --arg checked "$(date -Is)" \
       rejected: ($cachedAny != null and $cached == null),
       current: {version: $s.booted.image.version, timestamp: $s.booted.image.timestamp},
       state: (
-        if $staged != null and $staged.imageDigest != $booted then "staged"
-        elif $cached != null and $cached.imageDigest != $booted then "available"
+        if $isAvailable then "available"
+        elif $isStaged then "staged"
         else "current" end),
       new: (
-        if $staged != null and $staged.imageDigest != $booted then $staged
-        elif $cached != null and $cached.imageDigest != $booted then $cached
+        if $isAvailable then $cached
+        elif $isStaged then $staged
         else null end
         | if . == null then null else {version, timestamp} end)
     }' <<<"$status" >"$out.tmp"
