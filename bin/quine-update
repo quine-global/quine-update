@@ -12,7 +12,7 @@ It drives what's already there rather than doing updates itself:
 - the status is update-check's (/run/quine-linux/update-status.json, the
   same file Kickoff's update bar reads), watched for changes;
 - Update Now starts uupd.service (system image and apps), with
-  quine-linux's checks (update-skip-rejected) and failure handling
+  quine-linux's checks (update-skip-rejected, update-space-check) and failure handling
   (update-failed), and shows its progress (from uupd's --json log) and log
   as it runs, with the version it's updating from and to. Closing the window doesn't
   stop the update; opening it again picks the running update back up;
@@ -270,6 +270,11 @@ class Backend(QObject):
     @pyqtProperty(str, notify=changed)
     def problem(self):
         f = self._status.get("lastFailure")
+        if f and f.get("needBytes"):
+            # update-space-check stopped it before it started.
+            return (f"The update didn't start ({short_date(f.get('at')) or '?'}): it needs about "
+                    f"{size(f['needBytes'])} free on the system disk, and "
+                    f"{size(f.get('freeBytes') or 0)} was. Free up some space, then try again.")
         if f:
             return (f"The last update failed ({short_date(f.get('at')) or '?'})"
                     + (": the disk was full." if f.get("diskFull") else "."))
@@ -453,7 +458,9 @@ class Backend(QObject):
             self._progress = 1.0
 
         def got(_ok, out, _err):
-            if "exec-condition" in out:
+            if "Not enough disk space" in out:
+                self.notify.emit("The update didn't start: there isn't enough disk space.")
+            elif "exec-condition" in out:
                 self.notify.emit("Skipped: the newest version is one this computer rolled back "
                                  "from. Updates resume with the next one.")
             elif result == "success":

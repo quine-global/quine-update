@@ -19,7 +19,8 @@ Requires:       bootc
 Requires:       rpm-ostree
 Requires:       uupd
 Requires:       jq
-# update-status asks the registry for the newest image with it.
+# update-status and update-space-check ask the registry for the newest image
+# with it.
 Requires:       skopeo
 Requires:       kdialog
 Requires:       polkit
@@ -29,7 +30,7 @@ System Update (quine-update), the one way to update Quine Linux: a Kirigami
 window that starts uupd and shows it as it runs. Also update-check, the
 status Kickoff's update bar reads; the post-update "Is everything working?"
 confirmation and rollback; and the uupd drop-ins that skip rolled-back
-images and record failures.
+images, stop updates that won't fit on the disk and record failures.
 
 %install
 # %%license and %%doc read from the build directory, not the checkout.
@@ -78,6 +79,7 @@ PRESET
 %{_libexecdir}/quine-linux/update-failed
 %{_libexecdir}/quine-linux/update-rollback
 %{_libexecdir}/quine-linux/update-skip-rejected
+%{_libexecdir}/quine-linux/update-space-check
 %{_libexecdir}/quine-linux/update-status
 %{_unitdir}/quine-update-check.service
 %{_unitdir}/quine-update-check.timer

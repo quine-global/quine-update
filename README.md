@@ -98,7 +98,7 @@ updates on launch"). To have the nightly update back on one machine:
     sudo mkdir -p /etc/quine-linux && sudo touch /etc/quine-linux/nightly-updates
     sudo systemctl start uupd.timer
 
-## Graceful updates: `update-confirm`, `update-rollback`, `update-skip-rejected`, `update-failed`
+## Graceful updates: `update-confirm`, `update-rollback`, `update-skip-rejected`, `update-space-check`, `update-failed`
 
 The system update (`uupd`, started by System Update) stages a new system
 version in the background. These scripts, in `libexec/` (installed in `/usr/libexec/quine-linux/`), handle
@@ -130,6 +130,18 @@ from. Updates resume by themselves once a newer image is published. Flatpak
 updates are skipped on that run too, because uupd does both in one run.
 `update-check` doesn't offer a rejected image in the update bar either
 (`rejected: true`).
+
+**Not enough disk space:** `update-space-check`, also an `ExecCondition`,
+stops the run before it downloads anything if the new image won't fit. It
+adds up the layers the ostree repo doesn't have yet (sizes from the
+manifest), allows 1.5 times that for what
+ostree writes (2.2 when nearly the whole image is new), and keeps 3% of the disk (at
+least 1 GB) free. It's an estimate, on the careful side. If the image doesn't
+fit, it records the failure with `needBytes` and `freeBytes`, and System
+Update says how much space is needed. There are no retries, and app updates
+are skipped on that run too. It runs again before each of uupd's own retries,
+so an update that fills the disk partway isn't tried over and over. If it
+can't tell (no network, not a container image), uupd runs as usual.
 
 **Failed updates:** after uupd's own retries, `quine-update-failed.service`
 (the unit's `OnFailure`) runs `update-failed`. It saves uupd's last errors,

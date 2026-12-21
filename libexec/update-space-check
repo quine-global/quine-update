@@ -1,0 +1,67 @@
+#!/usr/bin/bash
+# ExecCondition of uupd.service (uupd.service.d/60-quine-graceful.conf): stops
+# the system update before it downloads anything if the new image won't fit on
+# the system disk. Exit 1 skips the run without uupd's retries, so OnFailure
+# (update-failed) doesn't run either: this records the failure itself, in the
+# same file. When it can't tell, it lets uupd run as usual.
+#
+# What it needs: the compressed size of the newest image's layers that aren't
+# in the ostree repo yet, times what ostree writes per byte of them, plus a
+# reserve. An estimate: the manifest doesn't give unpacked sizes.
+set -uo pipefail
+dir=/var/lib/quine-linux
+repo=/sysroot/ostree/repo
+# Bytes written over bytes downloaded, in tenths. Layers unpack to more, but
+# ostree stores each file once, and most files in a changed layer are ones it
+# has. Measured 2026-12-21: 0.8 for a day's update, 1.2 for ten days', 2.15 for
+# a whole image (a rebase, or a new Fedora, where nearly everything is new).
+growth=15
+growth_all_new=22
+# Left free: ostree refuses to go below its min-free-space (3% by default),
+# and /var and /etc are usually on the same filesystem.
+reserve_min=$((1000 * 1000 * 1000))
+
+# The image the next update comes from: the staged deployment's, else the
+# booted one's (rpm-ostree lists the default deployment first).
+ref=$(rpm-ostree status --json |
+  jq -r '.deployments[0]."container-image-reference" // empty') || exit 0
+case $ref in
+  *docker://*) ref=${ref#*docker://} ;;
+  ostree-unverified-registry:*) ref=${ref#ostree-unverified-registry:} ;;
+  ostree-remote-registry:*) ref=${ref#ostree-remote-registry:*:} ;;
+  *) exit 0 ;;
+esac
+
+# Its manifest only, no layers.
+layers=$(timeout 60 skopeo inspect --no-tags "docker://$ref" |
+  jq -r '.LayersData[] | "\(.Digest) \(.Size)"') || exit 0
+[ -n "$layers" ] || exit 0
+# Layers already here are refs named ostree/container/blob/sha256_3A_<digest>.
+have=$(ostree refs --repo="$repo" --list ostree/container/blob) || exit 0
+read -r download image < <(awk 'NR == FNR { sub(/.*_3A_/, ""); have[$0]; next }
+                { sub(/^sha256:/, "", $1) }
+                !seen[$1]++ { all += $2; if (!($1 in have)) n += $2 }
+                END { printf "%.0f %.0f\n", n, all }' <(printf '%s\n' "$have") <(printf '%s\n' "$layers")) || exit 0
+[ "$download" -gt 0 ] 2>/dev/null || exit 0
+[ "$download" -lt $((image * 9 / 10)) ] || growth=$growth_all_new
+
+read -r avail total block < <(stat -f -c '%a %b %S' "$repo") || exit 0
+free=$((avail * block))
+reserve=$((total * block * 3 / 100))
+[ "$reserve" -ge "$reserve_min" ] || reserve=$reserve_min
+need=$((download * growth / 10 + reserve))
+[ "$free" -lt "$need" ] || exit 0
+
+gb() { awk -v n="$1" 'BEGIN { printf "%.1f GB", n / 1e9 }'; }
+# quine-update looks for "Not enough disk space" in the log.
+msg="Not enough disk space to update: it needs about $(gb "$need") free on the system disk, and $(gb "$free") is. The update was not started."
+echo "$msg"
+
+mkdir -p "$dir"
+jq -n --arg at "$(date -Is)" --arg msg "$msg" --argjson need "$need" --argjson free "$free" \
+  '{at: $at, diskFull: true, needBytes: $need, freeBytes: $free, errors: [$msg]}' \
+  >"$dir/last-update-failure.json.tmp" &&
+  chmod 0644 "$dir/last-update-failure.json.tmp" &&
+  mv "$dir/last-update-failure.json.tmp" "$dir/last-update-failure.json"
+/usr/libexec/quine-linux/update-check || true
+exit 1
