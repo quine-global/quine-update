@@ -40,6 +40,7 @@ DBUS_PATH = "/"
 STATUS_DIR = "/run/quine-linux"
 STATUS_FILE = f"{STATUS_DIR}/update-status.json"
 ROLLBACK = "/usr/libexec/quine-linux/update-rollback"
+REMOVE_PREVIOUS = "/usr/libexec/quine-linux/update-remove-previous"
 QML = Path(__file__).resolve().parent.parent / "share/quine-linux/quine-update/Main.qml"
 
 if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
@@ -283,6 +284,11 @@ class Backend(QObject):
         return ""
 
     @pyqtProperty(bool, notify=changed)
+    def needsSpace(self):
+        """The last update didn't start, for lack of disk space."""
+        return bool((self._status.get("lastFailure") or {}).get("needBytes"))
+
+    @pyqtProperty(bool, notify=changed)
     def updating(self):
         return self._updating
 
@@ -491,6 +497,18 @@ class Backend(QObject):
                 self.notify.emit("Couldn't roll back" + self._last_line(err))
 
         self._run(["pkexec", ROLLBACK], done)
+
+    @pyqtSlot()
+    def removePrevious(self):
+        """Make room by removing the previous version, then update."""
+        def done(ok, _out, err):
+            self.refresh()
+            if ok:
+                self.updateNow()
+            else:
+                self.notify.emit("Couldn't remove the previous version" + self._last_line(err))
+
+        self._run(["pkexec", REMOVE_PREVIOUS], done)
 
     @pyqtSlot()
     def details(self):

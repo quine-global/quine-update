@@ -77,6 +77,7 @@ PRESET
 %{_libexecdir}/quine-linux/update-check
 %{_libexecdir}/quine-linux/update-confirm
 %{_libexecdir}/quine-linux/update-failed
+%{_libexecdir}/quine-linux/update-remove-previous
 %{_libexecdir}/quine-linux/update-rollback
 %{_libexecdir}/quine-linux/update-skip-rejected
 %{_libexecdir}/quine-linux/update-space-check

@@ -51,6 +51,12 @@ Kirigami.ApplicationWindow {
                 visible: backend.problem !== ""
                 type: Kirigami.MessageType.Warning
                 text: backend.problem
+                actions: Kirigami.Action {
+                    visible: backend.needsSpace && backend.previousVersion !== "" && !backend.updating
+                    text: "Remove Previous Version…"
+                    icon.name: "edit-delete"
+                    onTriggered: removePreviousDialog.open()
+                }
             }
 
             // What's going on, big, with the one thing to do about it.
@@ -286,6 +292,19 @@ Kirigami.ApplicationWindow {
             text: "Roll Back"
             icon.name: "edit-undo"
             onTriggered: { rollbackDialog.close(); backend.rollback() }
+        }
+    }
+
+    Kirigami.PromptDialog {
+        id: removePreviousDialog
+        title: "Remove the previous version?"
+        subtitle: "This frees the space version " + backend.previousVersion
+                  + " takes, then tries the update again. Until that's installed, there's no version to roll back to."
+        standardButtons: Kirigami.Dialog.Cancel
+        customFooterActions: Kirigami.Action {
+            text: "Remove and Update"
+            icon.name: "edit-delete"
+            onTriggered: { removePreviousDialog.close(); backend.removePrevious() }
         }
     }
 

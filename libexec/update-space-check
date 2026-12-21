@@ -36,21 +36,33 @@ esac
 layers=$(timeout 60 skopeo inspect --no-tags "docker://$ref" |
   jq -r '.LayersData[] | "\(.Digest) \(.Size)"') || exit 0
 [ -n "$layers" ] || exit 0
-# Layers already here are refs named ostree/container/blob/sha256_3A_<digest>.
-have=$(ostree refs --repo="$repo" --list ostree/container/blob) || exit 0
-read -r download image < <(awk 'NR == FNR { sub(/.*_3A_/, ""); have[$0]; next }
-                { sub(/^sha256:/, "", $1) }
-                !seen[$1]++ { all += $2; if (!($1 in have)) n += $2 }
-                END { printf "%.0f %.0f\n", n, all }' <(printf '%s\n' "$have") <(printf '%s\n' "$layers")) || exit 0
-[ "$download" -gt 0 ] 2>/dev/null || exit 0
-[ "$download" -lt $((image * 9 / 10)) ] || growth=$growth_all_new
 
-read -r avail total block < <(stat -f -c '%a %b %S' "$repo") || exit 0
-free=$((avail * block))
-reserve=$((total * block * 3 / 100))
-[ "$reserve" -ge "$reserve_min" ] || reserve=$reserve_min
-need=$((download * growth / 10 + reserve))
-[ "$free" -lt "$need" ] || exit 0
+# fits: whether the update fits now; sets need and free. Also true when it
+# can't tell.
+fits() {
+  local have download image avail total block reserve factor=$growth
+  # Layers already here are refs named ostree/container/blob/sha256_3A_<digest>.
+  have=$(ostree refs --repo="$repo" --list ostree/container/blob) || return 0
+  read -r download image < <(awk 'NR == FNR { sub(/.*_3A_/, ""); have[$0]; next }
+                  { sub(/^sha256:/, "", $1) }
+                  !seen[$1]++ { all += $2; if (!($1 in have)) n += $2 }
+                  END { printf "%.0f %.0f\n", n, all }' <(printf '%s\n' "$have") <(printf '%s\n' "$layers")) || return 0
+  [ "$download" -gt 0 ] 2>/dev/null || return 0
+  [ "$download" -lt $((image * 9 / 10)) ] || factor=$growth_all_new
+  read -r avail total block < <(stat -f -c '%a %b %S' "$repo") || return 0
+  free=$((avail * block))
+  reserve=$((total * block * 3 / 100))
+  [ "$reserve" -ge "$reserve_min" ] || reserve=$reserve_min
+  need=$((download * factor / 10 + reserve))
+  [ "$free" -ge "$need" ]
+}
+
+fits && exit 0
+# Leftovers of interrupted updates and of images no longer installed. Leaves
+# the installed versions, the previous one too, alone.
+echo "Not enough room for the update; clearing leftovers of earlier ones."
+rpm-ostree cleanup -b || true
+fits && exit 0
 
 gb() { awk -v n="$1" 'BEGIN { printf "%.1f GB", n / 1e9 }'; }
 # quine-update looks for "Not enough disk space" in the log.

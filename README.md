@@ -137,8 +137,10 @@ adds up the layers the ostree repo doesn't have yet (sizes from the
 manifest), allows 1.5 times that for what
 ostree writes (2.2 when nearly the whole image is new), and keeps 3% of the disk (at
 least 1 GB) free. It's an estimate, on the careful side. If the image doesn't
-fit, it records the failure with `needBytes` and `freeBytes`, and System
-Update says how much space is needed. There are no retries, and app updates
+fit, it first clears leftovers of earlier updates (`rpm-ostree cleanup -b`).
+If that isn't enough, it records the failure with `needBytes` and `freeBytes`, and System
+Update says how much space is needed, and offers to remove the previous
+version (`update-remove-previous`, through `pkexec`), after asking. There are no retries, and app updates
 are skipped on that run too. It runs again before each of uupd's own retries,
 so an update that fills the disk partway isn't tried over and over. If it
 can't tell (no network, not a container image), uupd runs as usual.
