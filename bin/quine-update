@@ -355,15 +355,20 @@ class Backend(QObject):
         def got(_ok, out, _err):
             p = props(out)
             if p.get("ActiveState") in ("active", "activating", "reloading"):
-                ts = p.get("ActiveEnterTimestamp", "")
+                # uupd is a oneshot: while it runs it stays "activating", and
+                # ActiveEnterTimestamp is only set once a unit reaches "active",
+                # so it's empty then. InactiveExitTimestamp is when this run
+                # started; following from "now" instead would miss the
+                # "Updating" lines already logged and stick on "Starting".
+                ts = p.get("InactiveExitTimestamp") or p.get("ActiveEnterTimestamp", "")
                 # "Mon 2026-12-07 04:02:11 UTC": journalctl takes it without the weekday.
                 since = ts.split(" ", 1)[1] if " " in ts else datetime.now().strftime("%F %T")
                 self._follow(since)
             elif then:
                 then()
 
-        self._run(["systemctl", "show", "-p", "ActiveState", "-p", "ActiveEnterTimestamp",
-                   "uupd.service"], got)
+        self._run(["systemctl", "show", "-p", "ActiveState", "-p", "InactiveExitTimestamp",
+                   "-p", "ActiveEnterTimestamp", "uupd.service"], got)
 
     @pyqtSlot()
     def updateNow(self):
