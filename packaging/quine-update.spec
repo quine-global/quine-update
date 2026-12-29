@@ -74,6 +74,7 @@ PRESET
 %dir %{_datadir}/quine-linux
 %{_datadir}/quine-linux/quine-update/
 %dir %{_libexecdir}/quine-linux
+%{_libexecdir}/quine-linux/update-channel
 %{_libexecdir}/quine-linux/update-check
 %{_libexecdir}/quine-linux/update-confirm
 %{_libexecdir}/quine-linux/update-failed
@@ -82,6 +83,7 @@ PRESET
 %{_libexecdir}/quine-linux/update-skip-rejected
 %{_libexecdir}/quine-linux/update-space-check
 %{_libexecdir}/quine-linux/update-status
+%{_unitdir}/quine-update-channel@.service
 %{_unitdir}/quine-update-check.service
 %{_unitdir}/quine-update-check.timer
 %{_unitdir}/quine-update-failed.service

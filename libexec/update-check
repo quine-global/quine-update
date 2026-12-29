@@ -8,7 +8,8 @@
 #   state: "available" the registry has a newer image than the running one
 #                      and than any downloaded one
 #          "staged"    the newest update is downloaded; it applies at the
-#                      next boot
+#                      next boot. Also a switch to another channel
+#                      (update-channel), even to the same image
 #          "current"   neither
 #   new:   the staged or available image's version and build time
 #   error: why the registry check failed, if it did (state then falls back
@@ -46,7 +47,8 @@ jq --arg error "$error" --arg checked "$(date -Is)" \
   | ($s.booted.cachedUpdate // null) as $cachedAny
   | (if $cachedAny != null and ($rejected | any(. == $cachedAny.imageDigest))
      then null else $cachedAny end) as $cached
-  | ($staged != null and $staged.imageDigest != $booted) as $isStaged
+  | ($staged != null and ($staged.imageDigest != $booted
+       or $staged.image.image != $s.booted.image.image.image)) as $isStaged
   # Newer than a staged one only if the registry just said so: after a failed
   # check, cachedUpdate may be older than what is staged.
   | ($cached != null and $cached.imageDigest != $booted

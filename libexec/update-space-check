@@ -5,6 +5,9 @@
 # (update-failed) doesn't run either: this records the failure itself, in the
 # same file. When it can't tell, it lets uupd run as usual.
 #
+# With an image reference (update-channel's), checks that image instead of the
+# one the next update comes from.
+#
 # What it needs: the compressed size of the newest image's layers that aren't
 # in the ostree repo yet, times what ostree writes per byte of them, plus a
 # reserve. An estimate: the manifest doesn't give unpacked sizes.
@@ -23,7 +26,8 @@ reserve_min=$((1000 * 1000 * 1000))
 
 # The image the next update comes from: the staged deployment's, else the
 # booted one's (rpm-ostree lists the default deployment first).
-ref=$(rpm-ostree status --json |
+ref=${1:+docker://$1}
+[ -n "$ref" ] || ref=$(rpm-ostree status --json |
   jq -r '.deployments[0]."container-image-reference" // empty') || exit 0
 case $ref in
   *docker://*) ref=${ref#*docker://} ;;

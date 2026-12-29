@@ -17,7 +17,9 @@ It drives what's already there rather than doing updates itself:
   as it runs, with the version it's updating from and to. Closing the window doesn't
   stop the update; opening it again picks the running update back up;
 - Restart asks Plasma to restart (so apps can save), else systemctl reboot;
-- Roll Back is update-confirm's update-rollback, through pkexec.
+- Roll Back is update-confirm's update-rollback, through pkexec;
+- the channel switch (Production, Canary) starts quine-update-channel@.service
+  (update-channel) and shows it the same way as an update.
 Checking, and updating for an administrator at the computer, don't ask
 for a password (polkit/50-quine-update.rules); other root steps ask
 through polkit. Nothing here runs on a schedule: the system
@@ -41,6 +43,11 @@ STATUS_DIR = "/run/quine-linux"
 STATUS_FILE = f"{STATUS_DIR}/update-status.json"
 ROLLBACK = "/usr/libexec/quine-linux/update-rollback"
 REMOVE_PREVIOUS = "/usr/libexec/quine-linux/update-remove-previous"
+UPDATE_UNIT = "uupd.service"
+CHANNELS = ("production", "canary")
+CHANNEL_UNITS = {f"quine-update-channel@{c}.service": c for c in CHANNELS}
+IMAGE_REPO = "registry.quineglobal.com/quine-linux:"
+RUNNING = ("active", "activating", "reloading")
 QML = Path(__file__).resolve().parent.parent / "share/quine-linux/quine-update/Main.qml"
 
 if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
@@ -48,7 +55,9 @@ if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
           "update by hand:\n"
           "  systemctl start --no-block uupd.service && journalctl -f -u uupd.service\n"
           "and what's available: systemctl start quine-update-check.service;\n"
-          "  cat /run/quine-linux/update-status.json", file=sys.stderr)
+          "  cat /run/quine-linux/update-status.json\n"
+          "To switch channel (production or canary):\n"
+          "  systemctl start quine-update-channel@production.service", file=sys.stderr)
     sys.exit(1)
 
 # Kirigami's own style (Breeze, from the Plasma theme), as KDE apps set it.
@@ -158,6 +167,18 @@ def task_detail(p):
     return ""
 
 
+def channel_of(deployment):
+    """The release channel a deployment follows: "production", "canary" (also
+    under its old name, latest), or "" for anything else (a test image, a
+    date or version tag). aarch64's tags end in -arm64."""
+    ref = (deployment or {}).get("container-image-reference") or ""
+    _, found, tag = ref.partition(IMAGE_REPO)
+    if not found:
+        return ""
+    tag = tag.removesuffix("-arm64")
+    return "canary" if tag == "latest" else tag if tag in CHANNELS else ""
+
+
 def props(text):
     return dict(l.split("=", 1) for l in text.splitlines() if "=" in l)
 
@@ -174,6 +195,8 @@ class Backend(QObject):
         self._status = {}
         self._deployments = []
         self._updating = False
+        self._unit = UPDATE_UNIT  # what's running while _updating
+        self._retry = None        # the channel a switch had no room for
         self._checking = False
         self._step = ""
         self._detail = ""
@@ -264,6 +287,28 @@ class Backend(QObject):
         prev = [d for d in self._deployments if not d.get("booted") and not d.get("staged")]
         return (prev[0].get("version") or "?") if prev else ""
 
+    @pyqtProperty(str, notify=changed)
+    def channel(self):
+        """The channel updates come from. rpm-ostree lists the next boot's
+        deployment first, so after a switch it's the new one already."""
+        return channel_of(self._deployments[0]) if self._deployments else ""
+
+    @pyqtProperty(bool, notify=changed)
+    def channelPending(self):
+        """Switched, but not restarted into it yet."""
+        booted = next((d for d in self._deployments if d.get("booted")), None)
+        return bool(self._deployments and self._deployments[0].get("staged")
+                    and self.channel and self.channel != channel_of(booted))
+
+    @pyqtProperty(str, notify=changed)
+    def switchingTo(self):
+        """The channel being switched to, while that runs."""
+        return CHANNEL_UNITS.get(self._unit, "") if self._updating else ""
+
+    @pyqtProperty(bool, notify=changed)
+    def loaded(self):
+        return bool(self._deployments)
+
     @pyqtProperty(bool, notify=changed)
     def rejected(self):
         return bool(self._status.get("rejected"))
@@ -352,9 +397,13 @@ class Backend(QObject):
     # -- Update --
 
     def _attach_if_running(self, then=None):
+        """Shows the update or channel switch that's running, else `then`."""
         def got(_ok, out, _err):
-            p = props(out)
-            if p.get("ActiveState") in ("active", "activating", "reloading"):
+            # One block per unit, a blank line between.
+            for block in out.split("\n\n"):
+                p = props(block)
+                if p.get("ActiveState") not in RUNNING:
+                    continue
                 # uupd is a oneshot: while it runs it stays "activating", and
                 # ActiveEnterTimestamp is only set once a unit reaches "active",
                 # so it's empty then. InactiveExitTimestamp is when this run
@@ -363,37 +412,49 @@ class Backend(QObject):
                 ts = p.get("InactiveExitTimestamp") or p.get("ActiveEnterTimestamp", "")
                 # "Mon 2026-12-07 04:02:11 UTC": journalctl takes it without the weekday.
                 since = ts.split(" ", 1)[1] if " " in ts else datetime.now().strftime("%F %T")
-                self._follow(since)
-            elif then:
+                self._follow(p.get("Id") or UPDATE_UNIT, since)
+                return
+            if then:
                 then()
 
-        self._run(["systemctl", "show", "-p", "ActiveState", "-p", "InactiveExitTimestamp",
-                   "-p", "ActiveEnterTimestamp", "uupd.service"], got)
+        self._run(["systemctl", "show", "-p", "Id", "-p", "ActiveState",
+                   "-p", "InactiveExitTimestamp", "-p", "ActiveEnterTimestamp",
+                   UPDATE_UNIT, *CHANNEL_UNITS], got)
 
     @pyqtSlot()
     def updateNow(self):
         if self._updating:
             return
         # Already running (started elsewhere): show it rather than start one.
-        self._attach_if_running(then=self._start)
+        self._attach_if_running(then=lambda: self._start(UPDATE_UNIT))
 
-    def _start(self):
+    @pyqtSlot(str)
+    def switchChannel(self, channel):
+        unit = next((u for u, c in CHANNEL_UNITS.items() if c == channel), None)
+        if self._updating or not unit:
+            return
+        self._attach_if_running(then=lambda: self._start(unit))
+
+    def _start(self, unit):
         since = datetime.now().strftime("%F %T")
+        self._retry = None
 
         def started(ok, _out, err):
             if ok:
-                self._follow(since)
+                self._follow(unit, since)
             else:
-                self.notify.emit("Couldn't start the update" + self._last_line(err))
+                what = "switch channel" if unit in CHANNEL_UNITS else "start the update"
+                self.notify.emit(f"Couldn't {what}" + self._last_line(err))
 
         # Asks for an admin password through polkit. --no-block: returns once
         # the job is queued, so the window can show it running.
-        self._run(["systemctl", "start", "--no-block", "uupd.service"], started)
+        self._run(["systemctl", "start", "--no-block", unit], started)
 
-    def _follow(self, since):
+    def _follow(self, unit, since):
         if self._updating:
             return
         self._updating = True
+        self._unit = unit
         self._since = since
         self._step = ""
         self._detail = ""
@@ -406,7 +467,7 @@ class Backend(QObject):
         f = QProcess(self)
         f.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
         f.readyReadStandardOutput.connect(self._read_log)
-        f.start("journalctl", ["-f", "-u", "uupd.service", "--since", since, "-o", "cat"])
+        f.start("journalctl", ["-f", "-u", unit, "--since", since, "-o", "cat"])
         self._follower = f
         self._poll.start()
 
@@ -418,6 +479,14 @@ class Backend(QObject):
             raw = bytes(f.readLine()).decode(errors="replace").rstrip("\n")
             self._got_log = True
             j = parse(raw)
+            if j and j.get("type") in ("ProgressBytes", "ProgressSteps"):
+                # A channel switch: bootc's own progress, not inside uupd's.
+                self._detail = task_detail(j)
+                self._step = "Downloading" if j["type"] == "ProgressBytes" else "Installing"
+                if j.get("type") == "ProgressBytes" and j.get("bytesTotal"):
+                    self._progress = min((j.get("bytes") or 0) / j["bytesTotal"], 1.0)
+                self.changed.emit()
+                continue
             if j and j.get("msg") == "Command output":
                 p = parse(j.get("output"))
                 if p and p.get("type") in ("ProgressBytes", "ProgressSteps"):
@@ -447,13 +516,13 @@ class Backend(QObject):
     def _poll_update(self):
         def got(_ok, out, _err):
             p = props(out)
-            if p.get("ActiveState") in ("active", "activating", "reloading") or not self._updating:
+            if p.get("ActiveState") in RUNNING or not self._updating:
                 return
             self._poll.stop()
             # Let the last lines arrive before stopping the follower.
             QTimer.singleShot(1000, lambda: self._finish(p.get("Result")))
 
-        self._run(["systemctl", "show", "-p", "ActiveState", "-p", "Result", "uupd.service"], got)
+        self._run(["systemctl", "show", "-p", "ActiveState", "-p", "Result", self._unit], got)
 
     def _finish(self, result):
         if self._follower:
@@ -462,6 +531,7 @@ class Backend(QObject):
             self._follower.waitForFinished(1000)
             self._follower.deleteLater()
             self._follower = None
+        unit, switched = self._unit, self.switchingTo
         self._updating = False
         self._step = ""
         self._detail = ""
@@ -470,7 +540,14 @@ class Backend(QObject):
 
         def got(_ok, out, _err):
             if "Not enough disk space" in out:
-                self.notify.emit("The update didn't start: there isn't enough disk space.")
+                self._retry = switched or None
+                self.notify.emit(("The switch" if switched else "The update")
+                                 + " didn't start: there isn't enough disk space.")
+            elif switched and result == "success":
+                self.notify.emit(f"This computer now follows {switched.capitalize()}.")
+            elif switched:
+                self.notify.emit(f"Couldn't switch to {switched.capitalize()}. See the log, "
+                                 f"or journalctl -u {unit}.")
             elif "exec-condition" in out:
                 self.notify.emit("Skipped: the newest version is one this computer rolled back "
                                  "from. Updates resume with the next one.")
@@ -483,7 +560,7 @@ class Backend(QObject):
                 self.logChanged.emit()
             self.refresh()
 
-        self._run(["journalctl", "-u", "uupd.service", "--since", self._since, "-o", "cat"], got)
+        self._run(["journalctl", "-u", unit, "--since", self._since, "-o", "cat"], got)
 
     # -- Restart, roll back, details --
 
@@ -505,10 +582,13 @@ class Backend(QObject):
 
     @pyqtSlot()
     def removePrevious(self):
-        """Make room by removing the previous version, then update."""
+        """Make room by removing the previous version, then update, or
+        switch channel if that's what there was no room for."""
         def done(ok, _out, err):
             self.refresh()
-            if ok:
+            if ok and self._retry:
+                self.switchChannel(self._retry)
+            elif ok:
                 self.updateNow()
             else:
                 self.notify.emit("Couldn't remove the previous version" + self._last_line(err))

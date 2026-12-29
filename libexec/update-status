@@ -64,7 +64,9 @@ ostree=$(rpm-ostree status --json) || exit 1
 cached=null
 error=""
 if $check; then
-  ref=$(jq -r '.deployments[] | select(.booted) | ."container-image-reference" // empty' <<<"$ostree")
+  # The first deployment's, the one updates follow: after a switch of
+  # channel (update-channel), the new channel's, before the restart too.
+  ref=$(jq -r '.deployments[0]."container-image-reference" // empty' <<<"$ostree")
   case $ref in
     *docker://*) ref=${ref#*docker://} ;;
     ostree-unverified-registry:*) ref=${ref#ostree-unverified-registry:} ;;
@@ -83,6 +85,8 @@ fi
 
 jq --argjson cached "$cached" '
   def image: {
+    # As bootc nests it; the whole reference, for comparing only.
+    image: {image: ."container-image-reference"},
     imageDigest: (."container-image-reference-digest"
                   // ."base-commit-meta"["ostree.manifest-digest"] // null),
     version: (.version // null),

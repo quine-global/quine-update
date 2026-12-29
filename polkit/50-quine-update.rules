@@ -7,7 +7,9 @@
 // - uupd.service, the update: administrators (wheel), as Fedora's own rule
 //   lets them run rpm-ostree upgrade. It installs only the image this
 //   machine already follows. Everyone else is still asked.
-// Roll Back (update-rollback, through pkexec) still asks: it's no update.
+// Roll Back (update-rollback, through pkexec) still asks: it's no update. So
+// does switching channel (quine-update-channel@.service): it changes which
+// image this machine follows.
 polkit.addRule(function (action, subject) {
     if (action.id !== "org.freedesktop.systemd1.manage-units" ||
         action.lookup("verb") !== "start" ||

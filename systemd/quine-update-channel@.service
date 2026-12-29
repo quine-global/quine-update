@@ -1,0 +1,13 @@
+[Unit]
+Description=Switch Quine Linux to the %i channel
+ConditionPathExists=/run/ostree-booted
+Wants=network-online.target
+After=network-online.target
+# Refresh the update bar's status: "Restart to finish updating".
+OnSuccess=quine-update-check.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/quine-linux/update-channel %i
+# It worked, so the last update's failure is old news.
+ExecStartPost=-/usr/bin/rm -f /var/lib/quine-linux/last-update-failure.json

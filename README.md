@@ -73,6 +73,8 @@ found, and the one thing to do about it:
   replaces the downloaded one: an update always goes straight to the newest
   version.
 - **Check for Updates**: runs `quine-update-check.service`.
+- **Switch to Production…** / **Switch to Canary…**: the release channel
+  (below).
 - **Roll Back…**, when there's a previous version: `update-rollback`.
 - **Details** (in the menu): `rpm-ostree status`.
 
@@ -83,9 +85,24 @@ them through for someone at the computer (a local, active session): the
 check for anyone, as the update bar's timer never asked either; the
 update for administrators (`wheel`), as Fedora's own rule lets them run
 `rpm-ostree upgrade`. Anyone else, or over SSH, is still asked, and so is
-Roll Back (`pkexec`). Aurora's own System Update (`ujust update`)
+Roll Back (`pkexec`), and switching channel, for everyone. Aurora's own System Update (`ujust update`)
 is hidden (quine-linux's `Containerfile`). Over SSH, `quine-update` prints the same steps
 to run by hand.
+
+**Channels.** Quine Linux has two (quine-linux's README, "Channels"):
+**Canary**, every build, and **Production**, the ones promoted from it. A
+computer follows one by the image tag it updates from, `canary` (or its old
+name, `latest`) or `production`. Switching starts
+`quine-update-channel@<channel>.service`, which runs `update-channel`: it
+checks there's room, points the system at the channel's tag and downloads its
+newest version for the next restart (`bootc switch`, or `rpm-ostree rebase`
+with layered packages, keeping them), and keeps checking signatures if the
+system did. The window shows it like an update. Switching back before that
+restart just drops the download. Production's version is usually older than
+Canary's, so switching to it is a downgrade of the system; `/etc`, `/var` and
+home directories aren't touched. Without the window:
+
+    sudo systemctl start quine-update-channel@production.service
 
 **No nightly update.** Aurora's `uupd.timer` (every night at 04:00) is
 skipped at boot unless `/etc/quine-linux/nightly-updates` exists

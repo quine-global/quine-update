@@ -11,6 +11,10 @@ import org.kde.kirigamiaddons.formcard as FormCard
 Kirigami.ApplicationWindow {
     id: root
 
+    readonly property var channelNames: ({ production: "Production", canary: "Canary" })
+    // The channel the button offers: the one this computer isn't on.
+    readonly property string otherChannel: backend.channel === "production" ? "canary" : "production"
+
     title: "System Update"
     width: Kirigami.Units.gridUnit * 30
     height: Kirigami.Units.gridUnit * 36
@@ -87,8 +91,11 @@ Kirigami.ApplicationWindow {
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
                     level: 1
-                    text: backend.updating ? "Updating…"
+                    text: backend.switchingTo !== "" ? "Switching to " + root.channelNames[backend.switchingTo] + "…"
+                        : backend.updating ? "Updating…"
                         : backend.checking ? "Checking for updates…"
+                        : backend.state === "staged" && backend.channelPending
+                            ? "Restart to finish switching to " + root.channelNames[backend.channel]
                         : backend.state === "staged" ? "Restart to finish updating"
                         : backend.state === "available" ? "An update is available"
                         : backend.state === "current" ? "Quine Linux is up to date"
@@ -100,7 +107,8 @@ Kirigami.ApplicationWindow {
                     wrapMode: Text.Wrap
                     opacity: 0.7
                     visible: text !== ""
-                    text: backend.updating ? "You can close this window: the update keeps going."
+                    text: backend.switchingTo !== "" ? "You can close this window: it keeps going."
+                        : backend.updating ? "You can close this window: the update keeps going."
                         : backend.checking ? ""
                         : backend.state === "staged" ? "It's downloaded."
                         : backend.state === "available" && backend.newBuilt ? "Built " + backend.newBuilt + "."
@@ -112,7 +120,7 @@ Kirigami.ApplicationWindow {
                 RowLayout {
                     Layout.alignment: Qt.AlignHCenter
                     spacing: Kirigami.Units.largeSpacing
-                    visible: backend.newVersion !== "" && !backend.checking
+                    visible: backend.newVersion !== "" && !backend.checking && backend.switchingTo === ""
                              && (backend.updating || backend.state === "available" || backend.state === "staged")
                     ColumnLayout {
                         spacing: 0
@@ -235,6 +243,24 @@ Kirigami.ApplicationWindow {
                     text: "Last checked"
                     description: backend.checked || "Not since this computer started"
                 }
+                FormCard.FormDelegateSeparator {}
+                FormCard.FormTextDelegate {
+                    text: "Channel"
+                    description: backend.channel === "production" ? "Production: versions chosen from Canary for everyone"
+                               : backend.channel === "canary" ? "Canary: every new version, as soon as it's built"
+                               : backend.loaded ? "None: this computer doesn't follow Production or Canary"
+                               : "…"
+                    trailing: QQC2.Button {
+                        visible: backend.loaded
+                        enabled: !backend.updating && !backend.checking
+                        text: "Switch to " + root.channelNames[root.otherChannel] + "…"
+                        icon.name: "exchange-positions"
+                        onClicked: {
+                            channelDialog.target = root.otherChannel
+                            channelDialog.open()
+                        }
+                    }
+                }
                 FormCard.FormDelegateSeparator { visible: rollbackRow.visible }
                 FormCard.FormTextDelegate {
                     id: rollbackRow
@@ -279,6 +305,25 @@ Kirigami.ApplicationWindow {
             text: "Restart"
             icon.name: "system-reboot"
             onTriggered: { restartDialog.close(); backend.restart() }
+        }
+    }
+
+    Kirigami.PromptDialog {
+        id: channelDialog
+        // Kept while it's open, whatever a refresh finds.
+        property string target: "production"
+        title: "Switch to " + root.channelNames[target] + "?"
+        subtitle: (target === "production"
+                   ? "Production gets a version only once it's been chosen from Canary, so it changes less often. "
+                     + "Its newest version is usually older than the one this computer runs. "
+                   : "Canary gets every new version as soon as it's built, before anyone has chosen it for Production. ")
+                  + "The channel's newest version is downloaded now and starts at the next restart. "
+                  + "Your files, apps and settings stay."
+        standardButtons: Kirigami.Dialog.Cancel
+        customFooterActions: Kirigami.Action {
+            text: "Switch"
+            icon.name: "exchange-positions"
+            onTriggered: { channelDialog.close(); backend.switchChannel(channelDialog.target) }
         }
     }
 

@@ -1,0 +1,91 @@
+#!/usr/bin/bash
+# update-channel production|canary: makes this computer follow that release
+# channel, and downloads its newest version for the next restart. Run as root
+# by quine-update-channel@<channel>.service, which System Update starts.
+#
+# A channel is a tag of registry.quineglobal.com/quine-linux: `canary` is
+# every build, `production` the ones promoted from it (quine-linux's README,
+# "Channels"); aarch64's end in -arm64. `latest`, which systems installed
+# before 2026-12-29 follow, is canary's old name.
+#
+# Keeps layered packages (rpm-ostree does the switch then, as uupd's updates)
+# and whether the system checks image signatures. Going to production usually
+# installs an older version; /etc and /var stay as they are.
+set -euo pipefail
+repo=registry.quineglobal.com/quine-linux
+libexec=/usr/libexec/quine-linux
+
+channel=${1:-}
+case $channel in
+  production | canary) ;;
+  *) echo "usage: update-channel production|canary" >&2; exit 2 ;;
+esac
+suffix=
+[ "$(uname -m)" != aarch64 ] || suffix=-arm64
+ref=$repo:$channel$suffix
+
+# A running update holds the system's lock, and would finish on the old channel.
+case $(systemctl show -p ActiveState --value uupd.service) in
+  active | activating | reloading)
+    echo "An update is running. Switch once it's done." >&2; exit 1 ;;
+esac
+
+# channel_of <container-image-reference>: production, canary, or nothing.
+channel_of() {
+  local tag
+  case $1 in *"$repo:"*) tag=${1##*"$repo:"} ;; *) return 0 ;; esac
+  case ${tag%-arm64} in
+    production) echo production ;;
+    canary | latest) echo canary ;;
+  esac
+}
+
+status=$(rpm-ostree status --json)
+# The first deployment is the next boot's: a downloaded update's, or the
+# booted one's.
+next=$(jq -r '.deployments[0]."container-image-reference" // empty' <<<"$status")
+booted=$(jq -r '.deployments[] | select(.booted) | ."container-image-reference" // empty' <<<"$status")
+layered=$(bootc status --json |
+  jq -r '[.status.booted, .status.staged] | any(.incompatible == true)')
+
+if [ "$(channel_of "$next")" = "$channel" ]; then
+  echo "This computer already follows $channel."
+  exit 0
+fi
+# Back to the channel it's running, before restarting into the other one:
+# just drop the downloaded version. Not with layered packages, which may be
+# waiting in it too.
+if [ "$(channel_of "$booted")" = "$channel" ] && [ "$layered" = false ]; then
+  echo "Dropping the downloaded version: this computer stays on $channel."
+  exec rpm-ostree cleanup -p
+fi
+
+if ! info=$(timeout 60 skopeo inspect --no-tags "docker://$ref"); then
+  echo "Couldn't get the $channel channel's newest version ($ref)." >&2
+  exit 1
+fi
+digest=$(jq -r .Digest <<<"$info")
+echo "Switching to $channel: $(jq -r '.Labels["org.opencontainers.image.version"] // "?"' <<<"$info") ($digest)"
+
+"$libexec/update-space-check" "$ref"
+
+# Choosing the channel is choosing its version, even one rolled back from
+# earlier: left in the list, it would make every update there skip.
+rejected=/var/lib/quine-linux/rejected-images
+if [ -s "$rejected" ]; then
+  grep -v "^$digest " "$rejected" >"$rejected.tmp" || true
+  mv "$rejected.tmp" "$rejected"
+fi
+
+signed=false
+case $next in ostree-image-signed:*) signed=true ;; esac
+if [ "$layered" = true ]; then
+  prefix=ostree-unverified-registry:
+  [ "$signed" = false ] || prefix=ostree-image-signed:docker://
+  exec rpm-ostree rebase "$prefix$ref"
+fi
+args=()
+[ "$signed" = false ] || args+=(--enforce-container-sigpolicy)
+# Its progress, as JSON lines for System Update's bar: bootc takes only a
+# pipe for it, which the journal isn't.
+bootc switch --progress-fd 3 "${args[@]}" "$ref" 3> >(exec cat)
